@@ -1,129 +1,81 @@
-import type { Octokit } from './types.js';
+import { count, link, table } from './markdown.ts';
+import type { Comment, GitHub, Overview } from './types.ts';
 
-/**
- * We need to use a "pragma" so we can update the Action comment consistently.
- * Relying on the bot name alone wouldn't work if using a PAT or when multiple
- * actions comment on the same PR.
- */
+// Other Actions comment as the same bot.
 const pragma = '<!-- lunaria-action-comment -->';
 
-export const overviewTracked = `
-🌕 **This pull request will trigger status changes.**
+/** GitHub's limit for a comment. */
+export const maxLength = 65_536;
 
-<details>
-<summary>Learn more</summary>
+const images = 'https://raw.githubusercontent.com/lunariajs/action/main/assets';
+const logo = `<a href="https://lunaria.dev"><picture><source media="(prefers-color-scheme: dark)" srcset="${images}/logo-dark.png"><img src="${images}/logo-light.png" alt="Lunaria" height="28"></picture></a>`;
 
-By default, every PR changing files present in the [Lunaria configuration's \`files\` property](https://lunaria.dev/reference/configuration/#files-required) will be considered and trigger status changes accordingly.
+/** Renders the comment, with a summary of all files if they don't fit in it. */
+export function renderComment(overview: Overview, runUrl: string) {
+	const { rows } = overview;
+	const full = renderOverview(overview, rows);
+	if (full.length <= maxLength) return { comment: full, summary: undefined };
 
-You can change this by adding one of the keywords present in the [\`tracking.ignoredKeywords\` property in your Lunaria configuration file](https://lunaria.dev/reference/configuration/#trackingignoredkeywords) in the PR's title (ignoring all files) or by [including a tracker directive](https://lunaria.dev/guides/tracking/#triggering-changes-per-file) in the merged commit's description. 
-</details>`;
+	const more = (shown: number) =>
+		`**And ${count(rows.length - shown, 'more file')}.** See all ${rows.length} in the ${link('summary of this workflow run', runUrl)}.`;
+	const shownCount = rows.findIndex(
+		(_, index) =>
+			renderOverview(overview, rows.slice(0, index + 1), more(index)).length > maxLength,
+	);
 
-export const overviewUntracked = (match: string) => `
-🌑 **This pull request will _not_ trigger status changes.**
-
-<details>
-<summary>Learn more</summary>
-
-Lunaria automatically ignores changes on specific PRs by adding a ignored keyword in its title. Found: \`${match}\`.
-
-You can change this by either removing the keyword above from the PR's title, or modifying the [\`tracking.ignoredKeywords\` property in your Lunaria configuration file](https://lunaria.dev/reference/configuration/#trackingignoredkeywords).
-</details>`;
-
-export const tableIgnoredWarning = `
-> [!NOTE]  
-> The notes below indicate what would happen if the pull request is merged when triggering status changes. Since a ignored keyword was found in the PR's title, the status changes indicated below won't be applied.
-`;
-
-export const trackedFilesDetails = (
-	filesTable: string,
-	warningsTable: string,
-	isIgnored: boolean,
-) => `
-${isIgnored ? tableIgnoredWarning : ''}
-
-${filesTable}
-
-<details>
-<summary>Warnings reference</summary>
-
-${warningsTable}
-
-</details>`;
-
-export const notes = {
-	'source-added': 'Source added, will be tracked.',
-	'source-removed': 'Source removed, will stop being tracked.',
-	'source-changed': 'Source changed, localizations will be marked as outdated.',
-	'source-unchanged': 'Source unchanged, will be ignored.',
-	'localization-added': 'Localization added, will be marked as complete.',
-	'localization-removed': 'Localization removed, will be marked as missing.',
-	'localization-changed': 'Localization changed, will be marked as complete.',
-	'localization-unchanged': 'Localization unchanged, will be ignored.',
-};
-
-export const warnings = {
-	outdated: {
-		icon: '🔄️',
-		description:
-			'The source for this localization has been updated since the creation of this pull request, make sure all changes in the source have been applied.',
-	},
-};
-
-export const body = (overview: string, trackedFiles: string) => `
-${pragma}
-
-## Lunaria Status Overview
-
-${overview}
-
-### Tracked Files
-
-${trackedFiles}`;
-
-export async function commentSummary(
-	octokit: Octokit,
-	issue: { repo: string; owner: string; issue_number: number },
-	body: string,
-) {
-	const existingCommentId = await findExistingCommentId(octokit, issue);
-
-	if (existingCommentId) {
-		return octokit.rest.issues.updateComment({
-			...issue,
-			comment_id: existingCommentId,
-			body: body,
-		});
-	}
-
-	return octokit.rest.issues.createComment({
-		...issue,
-		body: body,
-	});
+	return {
+		comment: renderOverview(overview, rows.slice(0, shownCount), more(shownCount)),
+		summary: full,
+	};
 }
 
-export async function deleteExistingComment(
-	octokit: Octokit,
-	issue: { repo: string; owner: string; issue_number: number },
+/** Creates or updates the comment, or deletes it if there is no body. */
+export async function syncComment(
+	github: GitHub,
+	{ owner, repo, number }: { owner: string; repo: string; number: number },
+	body: string | undefined,
 ) {
-	const existingCommentId = await findExistingCommentId(octokit, issue);
+	const comments = await github.list<Comment>(`/repos/${owner}/${repo}/issues/${number}/comments`);
+	const existing = await findOwnComment(github, comments);
+	const path = `/repos/${owner}/${repo}/issues/comments/${existing?.id}`;
 
-	if (existingCommentId) {
-		return octokit.rest.issues.deleteComment({
-			...issue,
-			comment_id: existingCommentId,
-		});
+	if (!body) {
+		if (existing) await github.request('DELETE', path);
+	} else if (!existing) {
+		await github.request('POST', `/repos/${owner}/${repo}/issues/${number}/comments`, { body });
+	} else if (existing.body?.trim() !== body.trim()) {
+		await github.request('PATCH', path, { body });
 	}
 }
 
-export async function findExistingCommentId(
-	octokit: Octokit,
-	issue: { repo: string; owner: string; issue_number: number },
+function renderOverview(
+	{ summary, note, warnings, icons, footer }: Overview,
+	rows: string[][],
+	more?: string,
 ) {
-	const comments = await octokit.paginate(octokit.rest.issues.listComments, {
-		...issue,
-		per_page: 100,
-	});
+	return [
+		pragma,
+		logo,
+		`**${summary}**`,
+		note && `> [!NOTE]\n> ${note}`,
+		table([['File', 'Locale', 'After merging'], ...rows]),
+		more,
+		warnings > 0 &&
+			`<details>\n<summary>See why ${count(warnings, 'file')} ${warnings === 1 ? 'has a warning' : 'have warnings'}</summary>\n\n${table([['Icon', 'Meaning'], ...icons])}\n\n</details>`,
+		`<sub>${footer}</sub>`,
+	]
+		.filter(Boolean)
+		.join('\n\n');
+}
 
-	const commentWithPragma = comments?.find((comment) => comment.body?.includes(pragma));
-	return commentWithPragma?.id;
+/** Anyone can write the pragma, so the author is checked too. */
+async function findOwnComment(github: GitHub, comments: Comment[]) {
+	const marked = comments.filter(({ body }) => body?.trimStart().startsWith(pragma));
+	const byBot = marked.find(({ user }) => user?.type === 'Bot');
+	if (byBot || marked.length === 0) return byBot;
+
+	// This fails for the token of a workflow, which has no user.
+	const owner = await github.request<{ login: string }>('GET', '/user').catch(() => undefined);
+
+	return owner && marked.find(({ user }) => user?.login === owner.login);
 }

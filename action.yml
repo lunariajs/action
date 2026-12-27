@@ -1,18 +1,18 @@
 name: Lunaria Status Overview
-description: A GitHub Action to overview a pull request's status changes with Lunaria
+description: Comments on pull requests with what merging them does to your localizations
 author: Yan Thomas
 
 runs:
   using: node24
-  main: dist/index.mjs
+  main: dist/index.js
 
 inputs:
   token:
-    description: The GitHub token to be used, either the injected GitHub GITHUB_TOKEN secret by default, or a PAT (personal access token)
+    description: The GitHub token to use, either the workflow's GITHUB_TOKEN by default, or a personal access token (PAT).
     required: false
     default: ${{ github.token }}
   working-directory:
-    description: The desired working directory for the Action to be run on. Set this if using a monorepo.
+    description: The folder of the package that depends on Lunaria, when it isn't at the root of the repository.
     required: false
 
 branding:
