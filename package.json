@@ -4,14 +4,8 @@
   "version": "0.4.0",
   "private": true,
   "description": "Lunaria GitHub Action",
-  "module": "./dist/index.mjs",
   "exports": {
-    ".": {
-      "import": "./dist/index.mjs"
-    }
-  },
-  "imports": {
-    "jiti": "./node_modules/jiti/lib/jiti-static.mjs"
+    ".": "./dist/index.js"
   },
   "engines": {
     "node": ">=24"
@@ -24,26 +18,19 @@
   },
   "bugs": "https://github.com/lunariajs/action/issues",
   "scripts": {
-    "build": "pkgroll --target=node24 --minify",
+    "build": "tsc -p tsconfig.build.json",
     "format": "biome check --write",
-    "lint": "tsc",
+    "typecheck": "tsc",
     "version": "pnpm changeset version && pnpm i --no-frozen-lockfile && pnpm format",
     "release": "node scripts/release.ts"
   },
   "devDependencies": {
-    "@actions/core": "^1.10.1",
-    "@actions/github": "^6.0.0",
-    "@lunariajs/core": "^0.3.0",
-    "jiti": "^2.7.0",
-    "markdown-table": "^3.0.3"
-  },
-  "dependencies": {
-    "@biomejs/biome": "2.6.6",
+    "@biomejs/biome": "2.6.12",
     "@changesets/changelog-github": "^1.0.1",
     "@changesets/cli": "^3.0.3",
+    "@lunariajs/core": "https://pkg.pr.new/lunariajs/lunaria/@lunariajs/core@6cbe5b799b80c2629518f1884da5289aeaf6b135",
     "@types/node": "^24.19.2",
-    "pkgroll": "^2.0.1",
-    "typescript": "^5.3.3"
+    "typescript": "^7.0.2"
   },
   "packageManager": "pnpm@12.18.0"
 }
