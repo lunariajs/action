@@ -21,6 +21,7 @@
     "build": "tsc -p tsconfig.build.json",
     "format": "biome check --write",
     "typecheck": "tsc",
+    "test": "node --test \"tests/**/*.test.ts\"",
     "version": "pnpm changeset version && pnpm i --no-frozen-lockfile && pnpm format",
     "release": "node scripts/release.ts"
   },
